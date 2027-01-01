@@ -1,11 +1,10 @@
 # Levin CLI
 
-CLI tool for the Levin platform. The `levin` command runs local evaluations and publishes solutions and results to [Levin Hub](https://levinhub.dev)
-
+This repo is for installing `levin` CLI for the Levin platform. The `levin` command runs local evaluations and can publish artifacts, scorers, solutions and results to [Levin Hub](https://levinhub.dev).
 
 ## Install from source
 
-On Linux, install Python 3.11+, Git and [pipx](https://pipx.pypa.io/). Start Docker and make sure `docker info` works as your user.
+On Linux, install Python 3.11+, Git and [pipx](https://pipx.pypa.io/).
 
 ```sh
 cd ~/Repos/levin-cli  # or the path to your source checkout
@@ -15,62 +14,88 @@ levin --help
 
 If `levin` is missing from your PATH, run `pipx ensurepath` and open a new shell.
 
-## Pull the scorer
+## Worked example: creating and evaluating a solution
 
-Start in a fresh workspace. Use the Hub where the [Tiny Shakespeare scorer](https://github.com/levin-project/tiny-shakespeare-compress-exact) and corpus are registered. The CLI verifies the published scorer source and builds it locally. Pull and run only scorers you trust.
+The [Tiny Shakespeare scorer](https://github.com/levin-project/tiny-shakespeare-compress-exact) checks whether a program writes the entire Tiny Shakespeare corpus (about 1.1 MB) to standard output, byte for byte. We'll create a simple baseline that stores the raw data and streams to the scorer with `cat`. In theory, this should represent the "low-compute, high-length" extreme of the Pareto frontier of lossless compression (by contrast, a highly compact representation may take substantial compute to decompress).
+
+You'll need Git and Docker for this example. Start Docker and make sure `docker info` works as your user.
+
+### Create the solution
+
+From your workspace of choice:
 
 ```sh
-mkdir -p ~/levin-work/tiny-shakespeare
-cd ~/levin-work/tiny-shakespeare
-export LEVIN_HUB_URL=https://levinhub.dev
-SCORER=52748944800f03bdb71d85c68c9762569fc0799f082feda61a899dcfa65811e1
-CORPUS=86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed
-levin scorer pull "$SCORER"
-levin artifact get "$CORPUS"
+mkdir my-solution
+cd my-solution
 ```
 
-## Run a raw replay solution
+Then make a new file `my-solution/solution.yaml` containing the following:
 
-For a low-compute baseline, stream the original bytes straight to stdout. The solution references the registered corpus by digest. On evaluation, Levin fetches and verifies it automatically and reuses the workspace cache on later runs.
-
-```sh
-mkdir raw-replay
-cat > raw-replay/solution.yaml <<EOF_SOLUTION
-name: Tiny Shakespeare raw replay
-scorer: sha256:$SCORER
+```yaml
+name: Tiny Shakespeare baseline
+scorer: sha256:52748944800f03bdb71d85c68c9762569fc0799f082feda61a899dcfa65811e1
 environment: python-3.12
 entrypoint: run
 artifacts:
-  data: sha256:$CORPUS
-EOF_SOLUTION
-
-cat > raw-replay/run <<'EOF_RUN'
-#!/bin/sh
-exec cat data
-EOF_RUN
-chmod +x raw-replay/run
-
-levin evaluate raw-replay --output result.json
+  data: sha256:86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed
 ```
 
-Look for `"exact":1` under `measurements.scores`. This baseline stores the full corpus and spends no time decompressing it. Keep `result.json` outside the solution directory so it stays out of the solution manifest.
+This tells `levin` where to find the entrypoint of the solution (which we'll create next) and where to find its artifact and scorer dependencies (`artifacts.data` and `scorer` respectively). Also notice the entry `environment`, which is one of the base environments that solutions are allowed to run in. 
 
-## Publish the solution and result
+After this, in a new file `my-solution/run` put:
 
-Create an account on [Levin Hub](https://levinhub.dev), then sign in and check your account.
+```sh
+#!/bin/sh
+exec cat data
+```
+
+Then from within `my-solution/`, do `chmod +x run`. This prepares a minimal entrypoint which dumps the contents of `data` to STDOUT, which the scorer expects.
+
+### Evaluate the solution
+
+Run `levin evaluate` from outside the `my-solution` directory and store the result:
+
+```sh
+levin evaluate my-solution --output result.json
+```
+
+Since both the scorer and environment are already available on Levin Hub, `levin evaluate` handles the entire first runas follows:
+
+1. Hashes and caches the local `run` script, then downloads the corpus and verifies its digest.
+2. Pulls the solution's runtime image if needed and creates a manifest that records the image, entrypoint and file digests.
+3. Looks up the scorer on Levin Hub, checks out the registered Git commit, verifies the source and builds the scorer's Docker image.
+4. Mounts `run` and `data` in the solution container, starts both containers and passes the solution's output to the scorer.
+
+Later runs reuse cached artifacts and images. Nothing is published to the Hub when evaluating. The `result.json`records the solution and scorer digests, scores, timings and machine details.
+
+In `result.json`, look for `"exact":1` under `measurements.scores`. A score of 1 means the output matched the corpus exactly. Even one extra newline gives a score of 0.
+
+### Publish the solution and result (optional)
+
+Review the scores, timings and machine details in `result.json` before making them public.
+
+If you haven't already, create an account on [Levin Hub](https://levinhub.dev), then log into the CLI:
 
 ```sh
 levin login
-levin whoami
 ```
 
-Register the small replay script so other users can pull the solution. The manifest already points to the registered corpus, so its existing download source is reused.
+Before publishing the solution, you'll need to publish `run` as an artifact on Levin Hub, so others can see it and repeat your results. Every account gets a small quota for publishing small files directly on the hub. It's good practice to provide a readme:
 
 ```sh
-printf '%s\n' 'Shell entrypoint that streams the Tiny Shakespeare corpus to stdout.' > replay-artifact.md
-levin artifact publish raw-replay/run --readme replay-artifact.md --host-on-hub
-levin solution publish raw-replay
+printf '%s\n' 'Shell entrypoint that streams the Tiny Shakespeare corpus to stdout.' > run.md
+levin artifact publish my-solution/run --readme run.md --host-on-hub
+```
+
+Finally, you can publish the solution and your independently verified result on Levin Hub!
+
+```sh
+levin solution publish my-solution
 levin result publish result.json
 ```
 
-If your script bytes are already available on the Hub, you can reuse that artifact too. Review the scores, timings and machine details in `result.json` before publishing it.
+If everything worked correctly, you will now have three new public contributions under your username:
+
+* An `artifact` for your solution entry point;
+* A `solution` which targets the Tiny Shakespeare exact compression scorer;
+* A `result` corresponding to an evaluation run on your local machine.

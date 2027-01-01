@@ -32,7 +32,7 @@ class HubError(RuntimeError):
 
 class Hub:
     def __init__(self):
-        self.url = os.getenv("LEVIN_HUB_URL", "http://127.0.0.1:8080").rstrip("/")
+        self.url = os.getenv("LEVIN_HUB_URL", "https://levinhub.dev").rstrip("/")
         url = httpx.URL(self.url)
         if (
             not url.host
