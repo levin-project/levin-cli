@@ -15,6 +15,19 @@ levin --help
 
 If `levin` is missing from your PATH, run `pipx ensurepath` and open a new shell.
 
+## Publish a scorer
+
+```sh
+levin login
+levin scorer publish https://github.com/org/scorer --ref v1.0
+```
+
+Use a public Git URL. The repository root must contain `Dockerfile`, `README.md`
+and a `scorer.yaml` with `type: offline` or `type: online`. Pass a branch, tag,
+or full commit ID with `--ref`, or omit it to use the remote's default branch.
+Levin fetches the selected commit, hashes the scorer source, and publishes its
+metadata to Hub.
+
 ## Worked example: creating and evaluating a solution
 
 The [Tiny Shakespeare scorer](https://github.com/levin-project/tiny-shakespeare-compress-exact) checks whether a program writes the entire Tiny Shakespeare corpus (about 1.1 MB) to standard output, byte for byte. We'll create a simple baseline that stores the raw data and streams it to the scorer with `cat`. In theory, this should represent the "low-compute, large-file" extreme of the Pareto frontier of lossless compression (by contrast, a highly compact representation may take substantial compute to decompress).

@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 from .hub import digest
 from .registry import canonical, docker, read, relative
 
+COMMIT_ID = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+
 
 def git(path, *args, output=subprocess.PIPE):
     # Fetch public sources without local URL rewrites, credential helpers or hooks.
@@ -36,8 +38,7 @@ def git(path, *args, output=subprocess.PIPE):
     return result.stdout
 
 
-def checkout(root, repository, commit):
-    """Materialize the exact blobs, independent of checkout filters and local files."""
+def check_repository(repository):
     url = urlsplit(repository)
     if (
         url.scheme not in ("https", "http")
@@ -48,7 +49,12 @@ def checkout(root, repository, commit):
         or not url.path.strip("/")
     ):
         raise ValueError("Expected a public HTTP(S) Git repository URL")
-    if not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", commit):
+
+
+def checkout(root, repository, commit):
+    """Materialize the exact blobs, independent of checkout filters and local files."""
+    check_repository(repository)
+    if not COMMIT_ID.fullmatch(commit):
         raise ValueError("Expected a full Git commit ID")
     repo = root / "repo"
     repo.mkdir()
@@ -121,20 +127,40 @@ def definition(source, files):
     )
 
 
-def publication(path):
-    if git(path, "rev-parse", "--show-prefix").strip():
-        raise ValueError("Publish from the scorer repository root")
-    if git(path, "status", "--porcelain", "--untracked-files=normal"):
-        raise ValueError("Commit or remove pending changes before publishing")
-    commit = git(path, "rev-parse", "HEAD").decode().strip()
-    origin = git(path, "remote", "get-url", "origin").decode().strip()
-    repository = re.sub(
-        r"^(?:ssh://git@([^/]+)/|git@([^:]+):)",
-        lambda m: "https://" + (m[1] or m[2]) + "/",
-        origin,
+def resolve_ref(root, repository, ref):
+    if COMMIT_ID.fullmatch(ref):
+        return ref
+    try:
+        git(root, "check-ref-format", "--allow-onelevel", ref)
+    except RuntimeError as exc:
+        raise ValueError(f"Invalid Git ref {ref!r}") from exc
+    names = (
+        [ref]
+        if ref == "HEAD" or ref.startswith("refs/")
+        else [f"refs/heads/{ref}", f"refs/tags/{ref}"]
     )
+    peeled = [name + "^{}" for name in names if name.startswith("refs/tags/")]
+    rows = (
+        git(root, "ls-remote", "--", repository, *names, *peeled).decode().splitlines()
+    )
+    advertised = {name: commit for commit, name in (row.split("\t", 1) for row in rows)}
+    matches = [name for name in names if name in advertised]
+    if not matches:
+        raise ValueError(f"Ref {ref!r} was not found in the remote repository")
+    if len(matches) > 1:
+        raise ValueError(
+            f"Ref {ref!r} matches both a branch and a tag. Use its full ref."
+        )
+    name = matches[0]
+    return advertised.get(name + "^{}", advertised[name])
+
+
+def publication(repository, ref="HEAD"):
+    check_repository(repository)
     with tempfile.TemporaryDirectory() as folder:
-        return checkout(Path(folder), repository, commit)
+        root = Path(folder)
+        commit = resolve_ref(root, repository, ref)
+        return checkout(root, repository, commit)
 
 
 def local(path):

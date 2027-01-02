@@ -64,7 +64,12 @@ def hub_commands(sub):
                 "unhost", help="remove your Hub-hosted copy and reclaim its quota"
             ).add_argument("digest")
         elif kind == "scorer":
-            publish.add_argument("path", type=Path, nargs="?", default=Path("."))
+            publish.add_argument("repository", help="public HTTP(S) Git repository URL")
+            publish.add_argument(
+                "--ref",
+                default="HEAD",
+                help="branch, tag, or full commit ID (default: remote HEAD)",
+            )
             commands.add_parser(
                 "pull", help="fetch, verify and locally build a trusted Git scorer"
             ).add_argument("digest")
@@ -157,7 +162,7 @@ def remote(args):
             manifest=program["manifest"],
         )
     else:
-        body = scorers.publication(args.path)
+        body = scorers.publication(args.repository, args.ref)
     return hub.publish(kind, body)
 
 
