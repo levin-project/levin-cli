@@ -109,3 +109,21 @@ If everything worked correctly, you will now have three new public contributions
 * An `artifact` for your solution entrypoint;
 * A `solution` which targets the Tiny Shakespeare exact compression scorer;
 * A `result` corresponding to an evaluation run on your local machine.
+
+### Frontiers and portfolios
+
+Use a frontier to publish predicates for one or more scorers. Use a portfolio to
+reference one published result for each scorer in a frontier. The two JSON files
+use the same format as the Hub API:
+
+- Frontier: `{"name":"Exact reproduction","scorers":{"<scorer>":{"exact":{"eq":1}}}}`
+- Portfolio: `{"frontier":"<frontier>","results":{"<scorer>":"<result>"}}`
+
+Replace the placeholders with the published SHA-256 digests.
+
+```sh
+levin frontier publish frontier.json
+levin portfolio publish portfolio.json
+levin frontier search
+levin portfolio get <portfolio-sha256>
+```

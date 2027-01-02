@@ -20,6 +20,8 @@ from .registry import (
 )
 from .runner import evaluate
 
+REGISTRY_KINDS = ("artifact", "scorer", "solution", "result", "frontier", "portfolio")
+
 
 def hub_commands(sub):
     login = sub.add_parser("login", help="sign in to Levin Hub")
@@ -27,7 +29,7 @@ def hub_commands(sub):
     login.add_argument("--username", help="claim a public username on first login")
     sub.add_parser("logout", help="revoke the current session")
     sub.add_parser("whoami", help="show the current Hub account")
-    for kind in ("artifact", "scorer", "solution", "result"):
+    for kind in REGISTRY_KINDS:
         commands = sub.add_parser(kind, help=f"work with {kind}s").add_subparsers(
             dest="action", required=True
         )
@@ -106,8 +108,9 @@ def hub_commands(sub):
                 help="replace inline files larger than 64 KiB with cached digest references",
             )
         else:
-            publish.add_argument("file", type=Path)
-            commands.add_parser("list", help="show local run history")
+            publish.add_argument("file", type=Path, help=f"publishable {kind} JSON")
+            if kind == "result":
+                commands.add_parser("list", help="show local run history")
 
 
 def remote(args):
@@ -134,7 +137,7 @@ def remote(args):
             if kind == "solution":
                 return solutions.pull(db, hub, args.digest, args.destination)
             return scorers.pull(db, hub, args.digest)
-    if kind == "result":
+    if kind in ("result", "frontier", "portfolio"):
         return hub.publish(kind, json.loads(args.file.read_text()))
     hub.request("GET", "me", auth=True)
     if kind == "artifact":
@@ -239,10 +242,7 @@ def main():
             "login",
             "logout",
             "whoami",
-            "artifact",
-            "scorer",
-            "solution",
-            "result",
+            *REGISTRY_KINDS,
         ) and getattr(args, "action", None) not in ("build", "list", "resolve"):
             data = remote(args)
             if data is not None:
