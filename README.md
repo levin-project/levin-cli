@@ -76,6 +76,8 @@ Since both the scorer and environment are already available on Levin Hub, `levin
 
 Later runs reuse cached artifacts and images. Nothing is published to the Hub when evaluating. The `result.json` file records the solution and scorer digests, scores, timings and machine details.
 
+`measurements.entrypoint_seconds` measures solution execution inside the prepared container and is required for publishing new results. `solution_seconds` includes container startup, and `duration_seconds` covers the scoring run.
+
 In `result.json`, look for `"exact":1` under `measurements.scores`. A score of 1 means the output matched the corpus exactly. Even one extra newline gives a score of 0.
 
 ### Publish the solution and result (optional)

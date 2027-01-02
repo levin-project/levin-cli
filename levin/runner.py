@@ -11,6 +11,7 @@ from pathlib import Path
 
 import yaml
 
+from . import entrypoint
 from .hardware import hardware
 from .registry import (
     RESERVED,
@@ -76,19 +77,38 @@ def prepare(stack, tmp, programs, record):
             "bridge" if manifest.get("mode") == "online" else "none",
             *flags,
         ]
+        entry_args = []
         if role == "scorer":
             args += ["--mount", f"type=bind,src={tmp}/result,dst=/result"]
         if not program.get("built"):
             restore(program, root)
+            executable = "/program/" + manifest["entrypoint"]
             args += [
                 "--workdir",
                 "/program",
                 "--mount",
                 f"type=bind,src={root},dst=/program,readonly",
-                "--entrypoint",
-                "/program/" + manifest["entrypoint"],
             ]
-        docker(*args, manifest["image"])
+            if role == "solution":
+                timer = Path(entrypoint.__file__).resolve()
+                args += [
+                    "--mount",
+                    f"type=bind,src={timer},dst=/levin-timer.py,readonly",
+                    "--mount",
+                    f"type=bind,src={tmp}/entrypoint-ns,dst=/levin-entrypoint-ns",
+                    "--entrypoint",
+                    "python3",
+                ]
+                entry_args = [
+                    "-I",
+                    "-S",
+                    "/levin-timer.py",
+                    "/levin-entrypoint-ns",
+                    executable,
+                ]
+            else:
+                args += ["--entrypoint", executable]
+        docker(*args, manifest["image"], *entry_args)
         stack.callback(remove, name)
         commands.append(["docker", "start", "-ai", name])
     return commands
@@ -175,6 +195,22 @@ def stop(process):
     process.stdin.close()
 
 
+def finish_solution(process, container, measurement):
+    process.stdin.close()
+    try:
+        process.wait(timeout=0.25)
+    except subprocess.TimeoutExpired:
+        docker("stop", "--time", "1", container)
+        process.wait(timeout=5)
+    raw = measurement.read_text()
+    if not raw:
+        raise ValueError("Solution exited without an entrypoint timing")
+    elapsed = int(raw)
+    if elapsed < 0:
+        raise ValueError("Invalid solution entrypoint timing")
+    return elapsed / 1_000_000_000
+
+
 def evaluate(db, solution, scorer):
     run = uuid.uuid4().hex
     folder = STATE / "evaluations" / run
@@ -184,6 +220,7 @@ def evaluate(db, solution, scorer):
         "run": run,
         "timestamp": datetime.now(UTC).isoformat(),
         "hardware": hardware(),
+        "entrypoint_seconds": None,
         "solution_seconds": None,
         "duration_seconds": 0,
         "status": "infrastructure_failure",
@@ -201,6 +238,9 @@ def evaluate(db, solution, scorer):
             tmp = Path(directory).resolve()
             (tmp / "result").mkdir()
             (tmp / "result").chmod(0o777)
+            measurement = tmp / "entrypoint-ns"
+            measurement.touch()
+            measurement.chmod(0o666)
             logs = [
                 stack.enter_context(open(path, "wb"))
                 for path in record["logs"].values()
@@ -226,6 +266,11 @@ def evaluate(db, solution, scorer):
                     start,
                     scorer["manifest"].get("scores"),
                 )
+                if record["status"] == "scored":
+                    record["entrypoint_seconds"] = finish_solution(
+                        processes[0], commands[0][-1], measurement
+                    )
+                    record["solution_exit"] = processes[0].returncode
             finally:
                 record["duration_seconds"] = time.monotonic() - start
                 if record["solution_seconds"] is None:

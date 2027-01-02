@@ -11,6 +11,7 @@ def export(record, destination):
         scorer=record["scorer"]["id"],
         measurements=dict(
             scores=record["scores"],
+            entrypoint_seconds=record["entrypoint_seconds"],
             solution_seconds=record["solution_seconds"],
             duration_seconds=record["duration_seconds"],
         ),
